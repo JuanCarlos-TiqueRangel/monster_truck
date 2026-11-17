@@ -1,58 +1,98 @@
+
 #!/usr/bin/env python3
-import rclpy
-from rclpy.node import Node
+
+import math
 import serial
-from sensor_msgs.msg import Imu
-from geometry_msgs.msg import Vector3Stamped  # Used for Roll, Pitch, Yaw
-from std_msgs.msg import Int32
+import threading
+import rclpy
+
+from rclpy.node import Node
+from std_msgs.msg import Bool, Int32, Float64MultiArray
 
 
+# ============================================================
+# SETTINGS
+# ============================================================
+
+PORT = "/dev/ttyACM0"
+BAUD = 115200
+READ_PERIOD = 0.004
 
 
-class ImuSerialNode(Node):
+# ============================================================
+# CAR SERIAL NODE
+# ============================================================
+
+class CarSerialNode(Node):
     def __init__(self):
-        super().__init__('imu_serial_node')
-        
-        # Declare parameters for configuration
-        self.declare_parameter('port', '/dev/ttyACM0') 
-        self.declare_parameter('baudrate', 115200)     
-        self.declare_parameter('frame_id', 'imu_link')
-        
-        port = self.get_parameter('port').value
-        baudrate = self.get_parameter('baudrate').value
-        self.frame_id = self.get_parameter('frame_id').value
-        
+        super().__init__("car_serial_node")
+
+        self.ser = serial.Serial(PORT, BAUD, timeout=0, write_timeout=0.02)
+        self.rx_buffer = bytearray()
+
+        self.telemetry_pub = self.create_publisher(
+            Float64MultiArray, "/car/telemetry", 10
+        )
+
+        # self.pid_sub = self.create_subscription(
+        #     Bool, "/car/pid_enable", self.pid_callback, 10
+        # )
+
+        # self.mppi_sub = self.create_subscription(
+        #     Int32, "/car/mppi_pwm", self.mppi_callback, 10
+        # )
+
+        self.timer = self.create_timer(READ_PERIOD, self.serial_callback)
+
+        threading.Thread(target=self.keyboard_loop, daemon=True).start()
+
+        self.get_logger().info(f"Connected to {PORT}")
+
+
+    def keyboard_loop(self):
+        """S + Enter starts. X + Enter, or just Enter, stops."""
+        while True:
+            try:
+                command = input().strip().upper()
+            except EOFError:  # no terminal, e.g. under ros2 launch
+                return
+
+            if command == "":
+                command = "X"
+
+            if command in ("S", "X"):
+                try:
+                    self.ser.write(command.encode("ascii"))
+                except (serial.SerialException, OSError) as e:
+                    self.get_logger().error(f"Command failed: {e}")
+
+
+    # ============================================================
+    # COMMANDS
+    # ============================================================
+
+    def pid_callback(self, msg):
         try:
-            self.ser = serial.Serial(port, baudrate, timeout=0, write_timeout=0.01)
-            self.rx_buffer = bytearray()
-            self.get_logger().info(f"Opened port: {port} at {baudrate} baud.")
-        except serial.SerialException as e:
-            self.get_logger().error(f"Failed to open port {port}: {e}")
-            raise e
-            
-        # Publishers
-        self.imu_pub = self.create_publisher(Imu, 'imu/data', 10)
-        self.euler_pub = self.create_publisher(Vector3Stamped, 'imu/euler', 10)
-
-        # Subscriber (In from network -> out to serial)
-        self.pwm_sub = self.create_subscription(Int32, 'cmd_pwm', self.pwm_callback, 10)
+            self.ser.write(b"S" if msg.data else b"X")
+        except (serial.SerialException, OSError) as e:
+            self.get_logger().error(f"PID command failed: {e}")
 
 
-        # Poll at 100Hz
-        timer = 1/250
-        self.timer = self.create_timer(timer, self.serial_read_callback) 
+    def mppi_callback(self, msg):
+        if not 1000 <= msg.data <= 2000:
+            return
 
-    def pwm_callback(self, msg):
         try:
-            command = f"{msg.data}\n".encode("ascii")
-            self.ser.write(command)
-
-        except (serial.SerialException, serial.SerialTimeoutException, OSError) as e:
-            self.get_logger().error(f"Serial write failed: {e}")
-        
+            self.ser.write(f"M,{msg.data}\n".encode("ascii"))
+        except (serial.SerialException, OSError) as e:
+            self.get_logger().error(f"MPPI command failed: {e}")
 
 
-    def serial_read_callback(self):
+    # ============================================================
+    # SERIAL READER
+    # ============================================================
+
+    def serial_callback(self):
         try:
             n = self.ser.in_waiting
             if n == 0:
@@ -66,94 +106,66 @@ class ImuSerialNode(Node):
 
                 fields = raw.decode("utf-8", errors="replace").strip().split(",")
 
-                if len(fields) != 13:
+                if len(fields) != 6:
                     continue
 
                 try:
-                    data = list(map(float, fields))
+                    values = [float(field.strip()) for field in fields]
                 except ValueError:
                     continue
 
-                current_time = self.get_clock().now().to_msg()
-                self.publish_imu(data, current_time)
-                self.publish_euler(data, current_time)
+                if not all(math.isfinite(v) for v in values):
+                    continue
+
+                time_us, pitch_deg, pitch_rate, pitch_accel, ax, pwm = values
+
+                if not 0 <= time_us <= 4294967295:
+                    continue
+
+                msg = Float64MultiArray()
+                msg.data = [
+                    time_us,
+                    pitch_deg,
+                    pitch_rate,
+                    pitch_accel,
+                    ax,
+                    pwm
+                ]
+
+                self.telemetry_pub.publish(msg)
 
             if len(self.rx_buffer) > 4096:
                 self.rx_buffer.clear()
-                self.get_logger().warning("Serial buffer overflow; discarding incomplete data")
+                self.get_logger().warning("Serial buffer overflow")
 
         except (serial.SerialException, OSError) as e:
             self.get_logger().error(f"Serial read failed: {e}")
 
-                
 
-    def publish_imu(self, data, current_time):
-        msg = Imu()
-        msg.header.stamp = current_time
-        msg.header.frame_id = self.frame_id
-        
-        # Linear Acceleration
-        msg.linear_acceleration.x = data[0]
-        msg.linear_acceleration.y = data[1]
-        msg.linear_acceleration.z = data[2]
-        
-        # Angular Velocity
-        msg.angular_velocity.x = data[3]
-        msg.angular_velocity.y = data[4]
-        msg.angular_velocity.z = data[5]
-        
-        # Orientation Quaternion
-        msg.orientation.w = data[6]
-        msg.orientation.x = data[7]
-        msg.orientation.y = data[8]
-        msg.orientation.z = data[9]
-        
-        # Set variance defaults
-        msg.orientation_covariance = [0.01] + [0.0]*8
-        msg.angular_velocity_covariance = [0.01] + [0.0]*8
-        msg.linear_acceleration_covariance = [0.01] + [0.0]*8
-        
-        self.imu_pub.publish(msg)
-
-    def publish_euler(self, data, current_time):
-        msg = Vector3Stamped()
-        msg.header.stamp = current_time
-        msg.header.frame_id = self.frame_id
-        
-        # Map values to x=roll, y=pitch, z=yaw (values are in radians)
-        msg.vector.x = data[10] # Roll
-        msg.vector.y = data[11] # Pitch
-        msg.vector.z = data[12] # Yaw
-        
-        self.euler_pub.publish(msg)
-
+# ============================================================
+# MAIN
+# ============================================================
 
 def main(args=None):
     rclpy.init(args=args)
-    node = ImuSerialNode()
+    node = CarSerialNode()
 
     try:
         rclpy.spin(node)
-
     except KeyboardInterrupt:
         pass
-
     finally:
         try:
-            for _ in range(20):
-                node.ser.write(b"1500\n")
-                node.ser.flush()
-            node.get_logger().info("Sent PWM = 0")
+            node.ser.write(b"X")
+        except (serial.SerialException, OSError):
+            pass
 
-        except serial.SerialException as e:
-            node.get_logger().error(f"Failed to send stop command: {e}")
+        node.ser.close()
+        node.destroy_node()
 
-        finally:
-            node.ser.close()
-            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
 
-            if rclpy.ok():
-                rclpy.shutdown()
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -6,8 +6,8 @@ from pathlib import Path
 # SETTINGS
 # ============================================================
 
-CSV_FILE = "wheelie_20261111_225230.csv"
-PITCH_REF = -64.0
+CSV_FILE = "wheelie_20261113_212536.csv"
+PITCH_REF = -63.0
 
 # ============================================================
 # LOAD DATA
