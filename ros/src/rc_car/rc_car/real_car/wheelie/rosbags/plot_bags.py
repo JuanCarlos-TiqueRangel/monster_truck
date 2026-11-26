@@ -15,12 +15,12 @@ from rosidl_runtime_py.utilities import get_message
 # SETTINGS
 # ============================================================
 
-FILE_NAME = "exp_7"
+FILE_NAME = "exp_024"
 BAG_PATH = Path(f"/ros_ws/src/rc_car/rc_car/real_car/wheelie/rosbags/{FILE_NAME}")
 
 # Time intervals to KEEP (seconds)
 TIME_INTERVALS = [
-    (6.35, 9.25),
+    (0.35, 300.25),
 ]
 
 
@@ -156,7 +156,7 @@ fig.tight_layout()
 # PLOT ESTIMATED STATE
 # ============================================================
 
-fig, axes = plt.subplots(4, 1, figsize=(12, 10), sharex=True)
+fig, axes = plt.subplots(7, 1, figsize=(12, 10), sharex=True)
 
 # Position
 axes[0].plot(t_estimated, estimated[:, 0], label="Estimated Position", color="blue")
@@ -183,6 +183,27 @@ axes[3].set_xlabel("Time (s)")
 axes[3].legend()
 axes[3].grid(True)
 
+# Angular acceleration
+axes[4].plot(t_estimated, estimated[:, 6]*(180/np.pi), label=r"Estimated $\dot{\omega}$", color="red")
+axes[4].set_ylabel(r"$\dot{\omega}$ (deg/s$^2$)")
+axes[4].legend()
+axes[4].grid(True)
+
+# Linear acceleration
+axes[5].plot(t_estimated, estimated[:, 7], label=r"Estimated $\dot{v}$", color="blue")
+axes[5].set_ylabel(r"$\dot{v}$ (m/s$^2$)")
+axes[5].set_xlabel("Time (s)")
+axes[5].legend()
+axes[5].grid(True)
+
+# pwm
+axes[6].plot(t_estimated, estimated[:, 8], label="pwm", color="purple")
+axes[6].set_ylabel("pwm")
+axes[6].set_xlabel("Time (s)")
+axes[6].legend()
+axes[6].grid(True)
+
+
 fig.suptitle("Estimated State")
 fig.tight_layout()
 
@@ -200,17 +221,22 @@ df_telemetry = pd.DataFrame({
     "pitch_accel": telemetry[:, 3],
     "ax": telemetry[:, 4],
     "pwm": telemetry[:, 5],
+    "reference": telemetry[:, 6],
 })
 
 df_telemetry.to_csv(BAG_PATH / f"telemetry_{FILE_NAME}.csv", index=False)
 
-# Estimated State
+# Estimated State full
 df_estimated = pd.DataFrame({
-    "time_s": t_estimated,
     "x": estimated[:, 0],
     "velocity": estimated[:, 1],
     "pitch": estimated[:, 2],
     "pitch_rate": estimated[:, 3],
+    "ros_time": estimated[:, 4],
+    "mcu_sample_time": estimated[:, 5],
+    "pitch_accl": estimated[:, 6],
+    "linear_accl": estimated[:, 7],
+    "pwm": estimated[:, 8],
 })
 
 df_estimated.to_csv(BAG_PATH / f"estimated_state_{FILE_NAME}.csv", index=False)

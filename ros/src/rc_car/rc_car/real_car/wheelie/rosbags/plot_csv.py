@@ -11,7 +11,7 @@ import numpy as np
 # SETTINGS
 # ============================================================
 
-FILE_NAME = "exp_2"
+FILE_NAME = "exp_010"
 DATA_PATH = Path(f"/ros_ws/src/rc_car/rc_car/real_car/wheelie/rosbags/{FILE_NAME}")
 
 TELEMETRY_FILE = DATA_PATH / f"telemetry_{FILE_NAME}.csv"
@@ -25,8 +25,8 @@ ESTIMATED_FILE = DATA_PATH / f"estimated_state_{FILE_NAME}.csv"
 telemetry = pd.read_csv(TELEMETRY_FILE)
 estimated = pd.read_csv(ESTIMATED_FILE)
 
-t_telemetry = telemetry["time_s"].to_numpy()
-t_estimated = estimated["time_s"].to_numpy()
+t_telemetry = telemetry["ros_time"].to_numpy()
+t_estimated = estimated["ros_time"].to_numpy()
 
 
 # ============================================================

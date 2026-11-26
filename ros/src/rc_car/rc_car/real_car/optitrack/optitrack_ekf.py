@@ -35,7 +35,7 @@ USE_MULTICAST = True
 
 TELEMETRY_TOPIC = "/car/telemetry"
 STATE_TOPIC = "/car/estimated_state"
-PUBLISH_HZ = 100.0
+PUBLISH_HZ = 50.0
 
 POSITION_STD = 0.005                  # m
 PITCH_STD = math.radians(1.0)          # rad
@@ -58,7 +58,7 @@ class CarStateEstimator(Node):
         qos = QoSProfile(depth=20, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.car_sub = self.create_subscription(Float64MultiArray, TELEMETRY_TOPIC, self.telemetry_callback, qos)
         self.publisher = self.create_publisher(Float64MultiArray, STATE_TOPIC, 10)
-        self.create_timer(1.0 / PUBLISH_HZ, self.publish_callback)
+        #self.create_timer(1.0 / PUBLISH_HZ, self.publish_callback)
 
         self.streaming_client = NatNetClient()
         self.streaming_client.set_client_address(CLIENT_IP)
@@ -109,12 +109,27 @@ class CarStateEstimator(Node):
     def telemetry_callback(self, msg):
         if len(msg.data) < 6:
             return
-        theta = math.radians(msg.data[1])
-        omega = float(msg.data[2])
+        time_us, pitch_deg, pitch_rate, pitch_accel, ax, pwm = msg.data[:6]
+        theta = math.radians(pitch_deg)
+        omega = float(pitch_rate)
         if not (math.isfinite(theta) and math.isfinite(omega)):
             return
 
+        with self.optitrack_lock:
+            position = self.optitrack_position
+            self.optitrack_position = None
+
         self.predict()
+
+        if position is not None:
+            if self.x_origin is None:
+                self.x_origin = position
+                self.state[0] = 0.0
+            else:
+                H = np.array([[1.0, 0.0, 0.0, 0.0]])
+                self.update(np.array([position - self.x_origin]), self.state[:1], H,
+                            np.array([[POSITION_STD**2]]))
+
         if not self.have_imu:
             self.state[2] = theta
             self.state[3] = omega
@@ -122,35 +137,21 @@ class CarStateEstimator(Node):
         else:
             H = np.zeros((2, 4))
             H[0, 2] = H[1, 3] = 1.0
-            self.update(np.array([theta, omega]), self.state[2:4], H, np.diag([PITCH_STD**2, PITCH_RATE_STD**2]))
+            self.update(np.array([theta, omega]), self.state[2:4], H,
+                        np.diag([PITCH_STD**2, PITCH_RATE_STD**2]))
 
-    def publish_callback(self):
-        with self.optitrack_lock:
-            position = self.optitrack_position
-            self.optitrack_position = None
-
-        self.predict()
-        if position is not None:
-            if self.x_origin is None:
-                self.x_origin = position
-                self.state[0] = 0.0
-            else:
-                H = np.array([[1.0, 0.0, 0.0, 0.0]])
-                self.update(np.array([position - self.x_origin]), self.state[:1], H, np.array([[POSITION_STD**2]]))
-
-        if self.x_origin is None or not self.have_imu:
+        if self.x_origin is None:
             return
 
-        msg = Float64MultiArray()
-
-        # This publish the convariances P
-        # msg.data = self.state.tolist() + self.P.ravel().tolist() + [self.get_clock().now().nanoseconds * 1e-9]
-
-        #self.state[2] = math.degrees(self.state[2])
-
-        # This one just publish the state
-        msg.data = self.state.tolist() + [self.get_clock().now().nanoseconds * 1e-9]
-        self.publisher.publish(msg)
+        out = Float64MultiArray()
+        out.data = self.state.tolist() + [                # 0-3: x, v, theta, omega
+            self.get_clock().now().nanoseconds * 1e-9,    # 4: ROS time
+            time_us,                                      # 5: MCU sample time
+            pitch_accel,                                  # 6: raw, RLS target for omega_dot
+            ax,                                           # 7: raw body ax
+            pwm,                                          # 8: applied PWM
+        ]
+        self.publisher.publish(out)
 
     def destroy_node(self):
         try:

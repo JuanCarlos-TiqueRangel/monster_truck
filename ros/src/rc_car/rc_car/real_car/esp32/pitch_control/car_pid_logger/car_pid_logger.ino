@@ -1,7 +1,8 @@
-
 #include <Wire.h>
 #include <Adafruit_BNO08x.h>
 #include <math.h>
+
+// Changes from the version you sent are marked NEW or CHANGED.
 
 // ============================================================
 // SETTINGS
@@ -44,21 +45,10 @@ float yaw = 0.0;
 
 
 // PID Tuning Parameters for small car
-// double Kp = 3.8;
-// double Ki = 2.0;
-// double Kd = 0.5;
-
-// double Kp = 3.5;
-// double Ki = 2.0;
-// double Kd = 0.5;
-
-// PID Tuning
-double Kp = 3.7;
-double Ki = 3.7;
+double Kp = 3.75;
+double Ki = 3.75;
 double Kd = 0.5;
 
-// double Kp = 5.5;
-// double Kd = 0.5;
 
 // ESC parameters
 const int PWM_MIN = 1000;
@@ -74,6 +64,24 @@ double error, lastError;
 double errorSum, dError;
 unsigned long lastTime;
 
+const float SP_MIN = -63.0, SP_MAX = 0.0;      // allowed setpoints (deg)
+const unsigned long SP_TIMEOUT_MS = 100;       // stop if MPPI goes silent
+unsigned long lastSetpointTime = 0;
+bool setpointStreaming = false;
+char cmdBuf[32]; uint8_t cmdLen = 0;
+
+// NEW: no-wheelie setpoints. Above this the pitch PID stays idle (output 0, integral reset),
+// so it does not wind up against the ground when the setpoint is ~0 and the truck rests at ~-1 deg.
+const float SP_GROUND = -2.0;
+
+// NEW: board orientation. Set true if the BNO08x faces down: with the truck level, the
+// telemetry pitch then reads about +-180 deg (asin() hid this; atan2() does not).
+const bool IMU_UPSIDE_DOWN = true;    // confirmed: level truck read 179 deg
+
+// NEW: flip protection
+const float FLIP_DEG = -70.0;     // cut the PID past this nose-up angle
+const float REARM_DEG = 20.0;     // re-arm once |pitch| is back below this
+bool flipLatched = false;
 
 int appliedPwm = PWM_NEUTRAL;
 
@@ -94,24 +102,53 @@ void setReports() {
 }
 
 
+void stopPID() {
+  runPID = false;
+  pidWasRunning = false;
+  errorSum = 0.0;
+  setpointStreaming = false;
+  appliedPwm = PWM_NEUTRAL;
+  ledcWrite(ESC_PIN, neutralDuty);
+}
+
+
+void handleLine(const char *line) {
+  if (strcmp(line, "S") == 0 && !runPID && !flipLatched) {      // CHANGED: no start while flipped
+    runPID = true;
+    pidWasRunning = false;
+    errorSum = 0.0;
+    setpointStreaming = false;                                   // FIX: an R typed before S must not arm the timeout
+    lastPitchTime = lastTime = lastSetpointTime = millis();
+  }
+  else if (strcmp(line, "X") == 0) {
+    stopPID();
+  }
+  else if (line[0] == 'R' && line[1] == ',') {
+    char *end;
+    float sp = strtof(line + 2, &end);
+    if (end != line + 2 && isfinite(sp)) {
+      Setpoint = constrain(sp, SP_MIN, SP_MAX);
+      lastSetpointTime = millis();
+      if (runPID) setpointStreaming = true;                      // FIX: only setpoints received while running arm the timeout
+    }
+  }
+}
+
+
 void checkSerialCommands() {
   while (Serial.available() > 0) {
-    char command = Serial.read();
-
-    if (command == 'S' && !runPID) {
-      lastPitchTime = millis();
-      runPID = true;
-      pidWasRunning = false;
-      errorSum = 0.0;
-      lastTime = millis();
+    char c = Serial.read();
+    if (c == '\n' || c == '\r') {
+      if (cmdLen > 0) {
+        cmdBuf[cmdLen] = '\0';
+        handleLine(cmdBuf); cmdLen = 0;
+      }
     }
-
-    if (command == 'X') {
-      runPID = false;
-      pidWasRunning = false;
-      errorSum = 0.0;
-      appliedPwm = PWM_NEUTRAL;
-      ledcWrite(ESC_PIN, neutralDuty);
+    else if (cmdLen < sizeof(cmdBuf) - 1) {
+      cmdBuf[cmdLen++] = c;
+    }
+    else {
+      cmdLen = 0;                                // line too long: drop it
     }
   }
 }
@@ -167,10 +204,12 @@ void loop() {
 
   // safety if the imu does not send pitch data
   if (runPID && millis() - lastPitchTime > 150) {
-    runPID = false;
-    pidWasRunning = false;
-    appliedPwm = PWM_NEUTRAL;
-    ledcWrite(ESC_PIN, neutralDuty);
+    stopPID();                                                   // CHANGED: also clears setpointStreaming
+  }
+
+  // NEW: safety if MPPI stops sending setpoints (only once it has started streaming)
+  if (runPID && setpointStreaming && millis() - lastSetpointTime > SP_TIMEOUT_MS) {
+    stopPID();
   }
 
   if (!runPID) {
@@ -181,7 +220,6 @@ void loop() {
   }
 
   // Serial.println("ESP32 LOOP RUNNING");
-
   if (bno08x.wasReset()) {
     setReports();
   }
@@ -199,11 +237,15 @@ void loop() {
   if (sensorValue.sensorId == SH2_GYROSCOPE_CALIBRATED) {
     float q = sensorValue.un.gyroscope.y;
     float r = sensorValue.un.gyroscope.z;
+    if (IMU_UPSIDE_DOWN) { q = -q; r = -r; }                     // NEW: IMU frame -> truck frame
 
     unsigned long now = micros();
     float dt = (now - previous_gyro_time) * 1e-6f;
 
-    pitch_rate = q * cosf(roll) - r * sinf(roll);
+    // CHANGED: past vertical the Euler roll jumps to +-180 deg, which flipped the sign of the
+    // pitch rate (and of the D term). Map that jump back so the rate keeps its sign.
+    float rl = (fabsf(roll) > HALF_PI) ? roll - copysignf(PI, roll) : roll;
+    pitch_rate = q * cosf(rl) - r * sinf(rl);
 
     if (previous_gyro_time != 0 && dt > 0.0f && dt < 0.1f) {
       float raw_accel = (pitch_rate - previous_pitch_rate) / dt;
@@ -220,17 +262,33 @@ void loop() {
     float x = sensorValue.un.rotationVector.i;
     float y = sensorValue.un.rotationVector.j;
     float z = sensorValue.un.rotationVector.k;
+    if (IMU_UPSIDE_DOWN) {                                       // NEW: rotate 180 deg about x into the truck frame
+      float w0 = w, x0 = x, y0 = y, z0 = z;
+      w = x0; x = -w0; y = -z0; z = y0;
+    }
 
     roll = atan2(2.0 * (w*x + y*z), 1.0 - 2.0 * (x*x + y*y));
-    pitch = asin(constrain(2.0 * (w*y - z*x), -1.0, 1.0));
+    // CHANGED: full-range pitch in [-180, 180] deg. Identical to asin() below 90 deg;
+    // past vertical it keeps going (-95, -120, ...) instead of folding back (-85, -60, ...).
+    pitch = atan2(2.0 * (w*y - z*x), 1.0 - 2.0 * (x*x + y*y));
     yaw = atan2(2.0 * (w*z + x*y), 1.0 - 2.0 * (y*y + z*z));
 
     lastPitchTime = millis();
 
   }
+
   if (sensorValue.sensorId != SH2_ROTATION_VECTOR) return;
 
   Input = pitch * RAD_TO_DEG;
+
+  // NEW: flip protection. Past FLIP_DEG nose-up, or beyond 90 deg either way, stop and latch.
+  // Re-arms only when the truck is back near level, so 'S' is ignored while it is over.
+  if (Input < FLIP_DEG || fabs(Input) > 90.0) {
+    if (runPID) stopPID();
+    flipLatched = true;
+  } else if (flipLatched && fabs(Input) < REARM_DEG) {
+    flipLatched = false;
+  }
 
   // ============================================================
   // PID CONTROLLER
@@ -246,35 +304,22 @@ void loop() {
       pidWasRunning = true;
     } else {
       double dt = (double)(now - lastTime) / 1000.0;
-        
-        // errorSum += error * dt;
-        // dError = (error - lastError) / dt;
-        // double pd = Kp * error + Kd * dError;
-        // double candidate = pd + Ki * (errorSum + error * dt);
-        // if ((candidate < 500.0 || error < 0.0) &&
-        //     (candidate > -500.0 || error > 0.0)) {
-        //   errorSum += error * dt;
-        // }
-        // Output = constrain(pd + Ki * errorSum, -500.0, 500.0);
-
 
       if (dt > 0.0) {
-        // errorSum += error * dt;
-        // dError = pitch_rate * RAD_TO_DEG;
-        // Output = Kp * error + Ki * errorSum + Kd * dError;
-        // Output = Kp * error + Kd * dError;
-        // Output = constrain(Output, -500.0, 500.0);
-        //errorSum += error * dt;
-        
-        dError = (error - lastError) / dt;
-        double pd = Kp * error + Kd * dError;
-        double candidate = pd + Ki * (errorSum + error * dt);
-        if ((candidate < 500.0 || error < 0.0) &&
-            (candidate > -500.0 || error > 0.0)) {
-          errorSum += error * dt;
-        }
-        Output = constrain(pd + Ki * errorSum, -500.0, 500.0);
 
+        if (Setpoint > SP_GROUND) {                              // NEW: no wheelie requested
+          errorSum = 0.0;
+          Output = 0.0;
+        } else {
+          dError = pitch_rate * RAD_TO_DEG;
+          double pd = Kp * error + Kd * dError;
+          double candidate = pd + Ki * (errorSum + error * dt);
+          if ((candidate < 500.0 || error < 0.0) &&
+              (candidate > -500.0 || error > 0.0)) {
+            errorSum += error * dt;
+          }
+          Output = constrain(pd + Ki * errorSum, -500.0, 500.0);   // negative output kept (point 3)
+        }
 
         int pwm = constrain((int)(PWM_NEUTRAL + Output), PWM_MIN, PWM_MAX);
         uint32_t duty = pwm * (1UL << PWM_RESOLUTION) * (PWM_FREQUENCY / 1000000.0f);
@@ -294,8 +339,9 @@ void loop() {
 
   char line[96];
 
-  int length = snprintf(line, sizeof(line), "%lu, %.4f, %.5f, %.5f, %.5f, %d\n",
-                        (unsigned long)micros(), Input, pitch_rate, pitch_accel, ax, appliedPwm);
+  // CHANGED: 7th field = active setpoint (deg). The serial node must expect 7 fields.
+  int length = snprintf(line, sizeof(line), "%lu, %.4f, %.5f, %.5f, %.5f, %d, %.2f\n",
+                        (unsigned long)micros(), Input, pitch_rate, pitch_accel, ax, appliedPwm, Setpoint);
 
   if (length > 0 && length < sizeof(line)) {
     if (Serial && Serial.availableForWrite() >= length) {
