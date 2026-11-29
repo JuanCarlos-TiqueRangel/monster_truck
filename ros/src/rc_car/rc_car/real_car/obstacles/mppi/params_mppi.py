@@ -7,6 +7,15 @@ import numpy as np
 # Parameters
 # ============================================================
 
+class ABConfig:
+    goal_x = 3.0          # m, B (A = 0)
+    v_cruise = 1.0        # m/s
+    a_brake = 1.4         # m/s^2, measured braking with reverse PWM
+    q_wheelie = 0.25       # cost per wheelie step (0 = wheelie whenever it helps)
+    pwm_min = 1200.0      # us, throttle in drive mode
+    pwm_max = 1700.0
+    SIGMA_PWM = 120.0     # us, throttle exploration
+
 @dataclass
 class WheelieParams:
     """Physical parameters and simulation settings for the wheelie model."""
@@ -30,9 +39,9 @@ class WheelieParams:
     c_v: float = 9.0
     # tau_min: float = -0.12
     # tau_max: float = 0.12
-    u_min: float = -0.40
-    u_max: float = 0.40
-    theta_min: float = np.deg2rad(-90.0)
+    u_min: float = -62.0
+    u_max: float = 0.0
+    theta_min: float = np.deg2rad(-70.0)
     theta_max: float = np.deg2rad(0.0)
     omega_min: float = -10.0
     omega_max: float = 10.0
@@ -46,7 +55,7 @@ class WheelieParams:
 
 @dataclass
 class MPPIConfig:
-    dt: float = 0.04
+    dt: float = 0.02
     N: int = 20
     
     # Pitch acquisition has priority; state bounds also constrain speed and rate.
@@ -64,9 +73,9 @@ class MPPIConfig:
     q_terminal_theta: float = 1.5
     q_terminal_omega: float = 1.0
 
-    K: int = 4000            # number of sampled rollouts
-    SIGMA: float = 0.1        # exploration std in the same units as /drive
-    LAM: float = 10.0           # temperature (softmin sharpness)
+    K: int = 2000            # number of sampled rollouts
+    SIGMA: float = 20.0        # exploration std in the same units as /drive
+    LAM: float = 0.1           # temperature (softmin sharpness)
     # cpu_threads: int = 1       # Avoid overhead from many threads on small rollouts.
 
 @dataclass

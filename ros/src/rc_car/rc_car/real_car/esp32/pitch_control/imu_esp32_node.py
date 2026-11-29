@@ -39,7 +39,7 @@ class CarSerialNode(Node):
 
         # NEW: pitch setpoint from MPPI, in degrees (nose up negative)
         self.setpoint_sub = self.create_subscription(
-            Float64, "/car/pitch_setpoint_deg", self.setpoint_callback, 10
+            Float64MultiArray, "/mppi/plan", self.setpoint_callback, 10
         )
 
         # self.pid_sub = self.create_subscription(
@@ -91,9 +91,10 @@ class CarSerialNode(Node):
         self.send("S" if msg.data else "X")                # CHANGED: newline added
 
 
-    def setpoint_callback(self, msg):                      # NEW
-        if math.isfinite(msg.data):
-            self.send(f"R,{msg.data:.2f}")
+    def setpoint_callback(self, msg):                      # msg.data = [pitch_ref_deg, control_pwm_us]
+        pitch_ref = msg.data[0]
+        control_pwm = msg.data[1]
+        self.send(f"C,{pitch_ref:.2f},{control_pwm:.0f}")
 
 
     # ============================================================

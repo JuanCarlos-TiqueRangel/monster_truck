@@ -15,12 +15,12 @@ from rosidl_runtime_py.utilities import get_message
 # SETTINGS
 # ============================================================
 
-FILE_NAME = "exp_024"
+FILE_NAME = "exp_030"
 BAG_PATH = Path(f"/ros_ws/src/rc_car/rc_car/real_car/wheelie/rosbags/{FILE_NAME}")
 
 # Time intervals to KEEP (seconds)
 TIME_INTERVALS = [
-    (0.35, 300.25),
+    (0.35, 14.5),
 ]
 
 
