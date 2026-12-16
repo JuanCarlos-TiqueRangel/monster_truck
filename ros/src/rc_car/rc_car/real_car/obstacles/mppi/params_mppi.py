@@ -10,11 +10,12 @@ import numpy as np
 class ABConfig:
     goal_x = 3.0          # m, B (A = 0)
     v_cruise = 1.0        # m/s
-    a_brake = 1.4         # m/s^2, measured braking with reverse PWM
+    a_brake = 1.6         # m/s^2, measured braking with reverse PWM
     q_wheelie = 0.25       # cost per wheelie step (0 = wheelie whenever it helps)
-    pwm_min = 1200.0      # us, throttle in drive mode
-    pwm_max = 1700.0
+    pwm_min = 1000.0      # us, throttle in drive mode
+    pwm_max = 1650.0
     SIGMA_PWM = 120.0     # us, throttle exploration
+    HOLD = 0
 
 @dataclass
 class WheelieParams:
@@ -39,7 +40,7 @@ class WheelieParams:
     c_v: float = 9.0
     # tau_min: float = -0.12
     # tau_max: float = 0.12
-    u_min: float = -62.0
+    u_min: float = -61.0
     u_max: float = 0.0
     theta_min: float = np.deg2rad(-70.0)
     theta_max: float = np.deg2rad(0.0)
@@ -59,7 +60,7 @@ class MPPIConfig:
     N: int = 20
     
     # Pitch acquisition has priority; state bounds also constrain speed and rate.
-    q_x: float = 0.0  # Wheelie balance has no position target.
+    q_x: float = 1.0  # Wheelie balance has no position target.
     q_v: float = 1.5
     q_theta: float = 1.5
     q_omega: float = 1.0

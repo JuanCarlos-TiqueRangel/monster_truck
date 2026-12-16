@@ -125,6 +125,8 @@ class CarStateEstimator(Node):
             if self.x_origin is None:
                 self.x_origin = position
                 self.state[0] = 0.0
+                self.get_logger().info(f"x origin set at {position:.3f} m, publishing {STATE_TOPIC}")
+
             else:
                 H = np.array([[1.0, 0.0, 0.0, 0.0]])
                 self.update(np.array([position - self.x_origin]), self.state[:1], H,
@@ -152,6 +154,8 @@ class CarStateEstimator(Node):
             pwm,                                          # 8: applied PWM
         ]
         self.publisher.publish(out)
+
+
 
     def destroy_node(self):
         try:

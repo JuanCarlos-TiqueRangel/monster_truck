@@ -44,6 +44,8 @@ fi
 
 PROJECT_ROOT="$(cd .. && pwd)"
 
+sudo jetson_clocks
+
 echo "[*] Starting container ${CONTAINER_NAME} from image ${IMAGE_NAME}..."
 docker run -it \
   --gpus all \
@@ -57,6 +59,8 @@ docker run -it \
   -v "${PLOT_XAUTH}:/tmp/monster_truck.xauth:ro" \
   -e DISPLAY="${DISPLAY:-}" \
   -e XAUTHORITY=/tmp/monster_truck.xauth \
+  -e OMP_WAIT_POLICY=PASSIVE \
+  -e NUMBA_NUM_THREADS=4 \
   -w /ros_ws/src \
   "${IMAGE_NAME}" \
   bash

@@ -8,6 +8,7 @@ from pathlib import Path
 from datetime import datetime
 import numpy as np
 import threading
+import shutil
 
 import rclpy
 from rclpy.node import Node
@@ -77,11 +78,20 @@ class MPPIControllerNode(Node):
 
         # Episode log, written row by row (a crash or a USB drop keeps the data)
         LOG_DIR.mkdir(exist_ok=True)
-        self.log_file = open(LOG_DIR / f"episode_{datetime.now():%Y%m%d_%H%M%S}.csv", "w", newline="")
+        stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+        self.log_file = open(LOG_DIR / f"episode_{stamp}.csv", "w", newline="")
         self.log = csv.writer(self.log_file)
         self.log.writerow(LOG_COLUMNS)
         self.rows = 0
         self.t0 = time.time()
+
+        # What MPPI expected at every solve (one row per solve) + the GP this episode drove with
+        self.plan_file = open(LOG_DIR / f"plan_{stamp}.csv", "w", newline="", buffering=1)
+        self.plan_log = csv.writer(self.plan_file)
+        self.plan_log.writerow(["mcu_time_us", "solve_ms", "ref_cmd_deg", "pwm_cmd"]
+                               + [f"v{j}" for j in range(self.cfg.N + 1)] + [f"pitch{j}" for j in range(self.cfg.N + 1)])
+        if gp is not None:
+            shutil.copy(GP_FILE, LOG_DIR / f"gp_{stamp}.pt")
 
         self.lock, self.done = threading.Lock(), False
 
@@ -130,10 +140,13 @@ class MPPIControllerNode(Node):
         if self.state is None or self.done:
             return
         with self.lock:                          # one consistent snapshot of the latest sample
-            state, pid_before, pwm_hist = self.state.copy(), self.pid_before, list(self.pwm_hist)
+            state, pid_before, pwm_hist, mcu = self.state.copy(), self.pid_before, list(self.pwm_hist), self.last_mcu_time
+
+
 
         # At B: neutral and end the episode
-        if abs(state[0] - GOAL_X) < GOAL_TOL_X and abs(state[1]) < GOAL_TOL_V:
+        # if abs(state[0] - GOAL_X) < GOAL_TOL_X and abs(state[1]) < GOAL_TOL_V:
+        if state[0] >= GOAL_X:
             self.send(0.0, 1500.0)
             print(f"reached B: x={state[0]:.2f} m")
             self.done = True
@@ -145,8 +158,13 @@ class MPPIControllerNode(Node):
         u, info = self.controller.solve(state, GOAL_X, np.array([self.ref_cmd, self.pwm_cmd]))
         solve_ms = 1e3 * (time.perf_counter() - t)
 
+        # if self.controller.gp is None:                          # no-GP test: wait as long as a GP solve takes
+        #     time.sleep(max(0.0, 0.052 - solve_ms / 1e3))
+
+        step_ms = 1e3 * (time.perf_counter() - t)
+
         self.ref_cmd = valid_reference(u[0])                                 # 0 = drive mode, -62..-55 = wheelie
-        self.pwm_cmd = float(np.clip(round(u[1]), 1300, 1650)) if self.ref_cmd >= -10.0 else 1500.0
+        self.pwm_cmd = float(np.clip(round(u[1]), ABConfig.pwm_min, ABConfig.pwm_max)) if self.ref_cmd >= -10.0 else 1500.0
         self.send(self.ref_cmd, self.pwm_cmd)
 
         # Chosen plan for mppi_plan_plotter.py: [t, dt, N, ref_pid(N), pitch_deg(N+1), speed(N+1), pwm(N)]
@@ -157,8 +175,10 @@ class MPPIControllerNode(Node):
                      + pred["v"].tolist() + pred["pwm"].tolist())
         self.plan_pub.publish(plan)
 
+        self.plan_log.writerow([mcu, solve_ms, self.ref_cmd, self.pwm_cmd] + pred["v"].tolist() + pred["theta_deg"].tolist())
+
         print(f"x={state[0]:5.2f}  v={state[1]:+5.2f}  pitch={math.degrees(state[2]):+6.1f}°  "
-              f"ref={self.ref_cmd:+5.1f}°  pwm_cmd={self.pwm_cmd:.0f}  esc={pwm_hist[0]:.0f}  solve={solve_ms:4.1f} ms")
+              f"ref={self.ref_cmd:+5.1f}°  pwm_cmd={self.pwm_cmd:.0f}  esc={pwm_hist[0]:.0f}  solve={solve_ms:4.1f} ms  step={step_ms:4.1f} ms")
 
     def send(self, ref_deg, pwm_us):
         msg = Float64MultiArray()
@@ -184,6 +204,7 @@ def main(args=None):
         ex.shutdown()
         node.send(0.0, 1500.0)                  # neutral, drive mode
         node.log_file.close()
+        node.plan_file.close()        
         node.destroy_node()
         rclpy.shutdown()
 
