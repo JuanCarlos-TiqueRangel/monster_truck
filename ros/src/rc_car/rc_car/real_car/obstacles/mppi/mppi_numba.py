@@ -271,12 +271,12 @@ class MPPINumba:
         cost_crash = CRASH_COST * crashed                   # every step after the firmware cut
 
         cost = (cost_goal
-                #+ cost_speed
+                + cost_speed
                 + cost_pitch_deg
-                #+ cost_pitch_rate
+                + cost_pitch_rate
                 + cost_smooth
-                #+ cost_wheelie
-                #+ cost_crash
+                + cost_wheelie
+                + cost_crash
                 )
         return cost
 

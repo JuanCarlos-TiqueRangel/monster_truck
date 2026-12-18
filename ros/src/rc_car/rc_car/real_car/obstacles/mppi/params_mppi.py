@@ -62,7 +62,7 @@ class MPPIConfig:
     # Pitch acquisition has priority; state bounds also constrain speed and rate.
     q_x: float = 1.0  # Wheelie balance has no position target.
     q_v: float = 1.5
-    q_theta: float = 1.5
+    q_theta: float = 1.0
     q_omega: float = 1.0
     # r_tau: float = 0.01
     # r_dtau: float = 0.2
@@ -71,7 +71,7 @@ class MPPIConfig:
     # Terminal cost weights
     q_terminal_x: float = 0.0
     q_terminal_v: float = 0.5
-    q_terminal_theta: float = 1.5
+    q_terminal_theta: float = 1.0
     q_terminal_omega: float = 1.0
 
     K: int = 2000            # number of sampled rollouts

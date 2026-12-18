@@ -14,7 +14,7 @@ from matplotlib.ticker import MaxNLocator
 # Put this file next to the logs/ and rls/ folders. Reads episode_<stamp>.csv, plan_<stamp>.csv and gp_<stamp>.pt
 # from logs/ (or the folder given); shows fig1 ... fig5 (SAVE = True: saves them in <log folder>/figs instead).
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOG_DIR = os.path.join(HERE, "logs/exp_gp_obsNF75")
+LOG_DIR = os.path.join(HERE, "logs/exp_gp_obsNF65_A75")
 RLS_DIR = os.path.join(HERE, "rls")
 sys.path.insert(0, RLS_DIR)
 import rls
