@@ -41,3 +41,11 @@ python3 mppi/check_mppi.py heldout logs/episode_*.csv
 ```
 python3 mppi/check_mppi.py speed gp/svgp_latest.pt
 ```
+
+### ESP low level control
+
+The low level control located in the ESP32 is in 
+
+```
+/monster_truck/ros/src/rc_car/rc_car/real_car/esp32/pitch_control/car_pid_mppi
+```
